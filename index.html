@@ -196,6 +196,13 @@
             100% { transform: scale(1); }
         }
 
+        /* Sperr-Zustand während Aufnahme oder Anfrage */
+        button:disabled, input:disabled {
+            opacity: 0.45 !important;
+            cursor: not-allowed !important;
+            pointer-events: none !important;
+        }
+
         .assistant-box {
             background: var(--primary-light);
             border-left: 6px solid var(--primary);
@@ -749,13 +756,26 @@
     let ausstehenderAuftrag = null;
 
     let isRecording = false;
+    let isBusy = false;
     let audioContext, mediaStream, processor, audioChunks = [];
 
     window.onload = async () => {
-        gewaehltesDatum = getIsoDate(1); // Standard: Morgen
+        gewaehltesDatum = getIsoDate(1);
         await ladeAuftraege();
         wechsleBranche("arzt", false);
     };
+
+    // Sperrt alle Buttons/Inputs während Aufnahme oder Server-Request
+    function setUiBusy(locked, allowRecordBtn = false) {
+        isBusy = locked;
+        document.querySelectorAll("button, input").forEach(el => {
+            if (el.id === "recordBtn") {
+                el.disabled = locked && !allowRecordBtn;
+            } else {
+                el.disabled = locked;
+            }
+        });
+    }
 
     function getIsoDate(offsetDays = 0) {
         const d = new Date();
@@ -770,6 +790,7 @@
     }
 
     function wechsleBranche(key, mitSprache = true) {
+        if (isBusy || isRecording) return;
         aktiveBranche = key;
         const cfg = BRANCHEN[key];
 
@@ -813,6 +834,7 @@
     }
 
     function geheZuSchritt(nr, mitSprache = true) {
+        if (isBusy || isRecording) return;
         [1, 2, 3, 4, 5].forEach(i => {
             document.getElementById(`step${i}`).classList.toggle("hidden", i !== nr);
         });
@@ -827,8 +849,8 @@
         }
     }
 
-    // Schritt 3 -> Schritt 4 (Tag & freie Uhrzeit)
     function waehleAnliegen(anliegen) {
+        if (isBusy || isRecording) return;
         gewaehltesAnliegen = anliegen;
         document.getElementById("gewaehltesAnliegenBanner").innerText = `Ausgewählt: ${anliegen}`;
         if (!gewaehltesDatum) gewaehltesDatum = getIsoDate(1);
@@ -837,6 +859,7 @@
     }
 
     function waehleTag(isoDatum, label) {
+        if (isBusy || isRecording) return;
         gewaehltesDatum = isoDatum;
         baueTagesUndZeitAuswahl(false, label);
     }
@@ -884,6 +907,7 @@
     }
 
     function oeffneBestaetigung(uhrzeit) {
+        if (isBusy || isRecording) return;
         const absender = document.getElementById("absenderInput").value.trim() || "App-Nutzer";
         const cfg = BRANCHEN[aktiveBranche];
         ausstehenderAuftrag = {
@@ -908,38 +932,59 @@
     }
 
     async function bestaetigeAuftrag() {
-        if (!ausstehenderAuftrag) return;
+        if (!ausstehenderAuftrag || isBusy) return;
         const payload = { ...ausstehenderAuftrag };
         schliesseModal();
 
-        const res = await fetch('/auftrag', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await res.json();
-        await ladeAuftraege();
+        setUiBusy(true, false);
+        document.getElementById("status").innerText = "⏳ Termin wird gespeichert...";
 
-        if (data.status === "ok") {
-            document.getElementById("doneSummary").innerText =
-                `${payload.anliegen} am ${formatDatumDE(payload.datum)} um ${payload.uhrzeit} Uhr (${payload.absender})`;
-            geheZuSchritt(5, false);
+        try {
+            const res = await fetch('/auftrag', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            await ladeAuftraege();
+
+            setUiBusy(false);
+            document.getElementById("status").innerText = "Bereit";
+
+            if (data.status === "ok") {
+                document.getElementById("doneSummary").innerText =
+                    `${payload.anliegen} am ${formatDatumDE(payload.datum)} um ${payload.uhrzeit} Uhr (${payload.absender})`;
+                geheZuSchritt(5, false);
+            }
+            spreche(data.answer);
+        } catch (err) {
+            setUiBusy(false);
+            document.getElementById("status").innerText = "Fehler beim Speichern.";
         }
-        spreche(data.answer);
     }
 
     async function sendeText(frage) {
-        document.getElementById("status").innerText = "Assistent antwortet...";
+        if (isBusy || isRecording) return;
+        setUiBusy(true, false);
+        document.getElementById("status").innerText = "⏳ Assistent antwortet...";
         const absender = document.getElementById("absenderInput").value.trim();
-        const res = await fetch('/ask-text', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ frage: frage, branche: aktiveBranche, absender: absender })
-        });
-        const data = await res.json();
-        document.getElementById("status").innerText = "Bereit";
-        spreche(data.answer);
-        if (data.auftrag_erstellt) await ladeAuftraege();
+
+        try {
+            const res = await fetch('/ask-text', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ frage: frage, branche: aktiveBranche, absender: absender })
+            });
+            const data = await res.json();
+            if (data.auftrag_erstellt) await ladeAuftraege();
+
+            setUiBusy(false);
+            document.getElementById("status").innerText = "Bereit";
+            spreche(data.answer);
+        } catch (err) {
+            setUiBusy(false);
+            document.getElementById("status").innerText = "Fehler bei der Anfrage.";
+        }
     }
 
     // --- TERMIN-VERWALTUNG UNTEN ---
@@ -950,6 +995,7 @@
     }
 
     function setzeFilter(modus) {
+        if (isBusy || isRecording) return;
         statusFilter = modus;
         document.getElementById("f-offen").classList.toggle("active", modus === "Offen");
         document.getElementById("f-alle").classList.toggle("active", modus === "Alle");
@@ -964,7 +1010,6 @@
             gefiltert = gefiltert.filter(a => a.status === "Offen");
         }
 
-        // Nach Datum und Uhrzeit sortieren
         gefiltert.sort((a, b) => ((a.datum || "") + (a.uhrzeit || "")).localeCompare((b.datum || "") + (b.uhrzeit || "")));
 
         if (gefiltert.length === 0) {
@@ -983,26 +1028,38 @@
                 </div>
                 <div class="task-actions">
                     ${a.status === 'Offen'
-                        ? `<button class="done-btn" onclick="erledigt(${a.id})">✔ Erledigt</button>`
+                        ? `<button class="done-btn" ${isBusy || isRecording ? 'disabled' : ''} onclick="erledigt(${a.id})">✔ Erledigt</button>`
                         : `<span style="color:#15803d; font-weight:bold; align-self:center;">✅ Erledigt</span>`
                     }
-                    <button class="del-btn" onclick="loescheTermin(${a.id})">🗑 Stornieren</button>
+                    <button class="del-btn" ${isBusy || isRecording ? 'disabled' : ''} onclick="loescheTermin(${a.id})">🗑 Stornieren</button>
                 </div>
             </div>
         `).join('');
     }
 
     async function erledigt(id) {
-        await fetch(`/erledigt/${id}`, { method: 'POST' });
-        await ladeAuftraege();
+        if (isBusy || isRecording) return;
+        setUiBusy(true, false);
+        try {
+            await fetch(`/erledigt/${id}`, { method: 'POST' });
+            await ladeAuftraege();
+        } finally {
+            setUiBusy(false);
+        }
     }
 
     async function loescheTermin(id) {
+        if (isBusy || isRecording) return;
         if (!confirm("Möchten Sie diesen Termin wirklich stornieren und die Uhrzeit wieder freigeben?")) return;
-        await fetch(`/auftrag/${id}`, { method: 'DELETE' });
-        await ladeAuftraege();
-        if (!document.getElementById("step4").classList.contains("hidden")) {
-            baueTagesUndZeitAuswahl(false);
+        setUiBusy(true, false);
+        try {
+            await fetch(`/auftrag/${id}`, { method: 'DELETE' });
+            await ladeAuftraege();
+        } finally {
+            setUiBusy(false);
+            if (!document.getElementById("step4").classList.contains("hidden")) {
+                baueTagesUndZeitAuswahl(false);
+            }
         }
     }
 
@@ -1013,6 +1070,7 @@
     }
 
     function vorlesen() {
+        if (isRecording) return;
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(letzterText);
         u.lang = 'de-DE';
@@ -1022,6 +1080,7 @@
 
     // Mikrofon WAV-Aufnahme
     async function toggleRecording() {
+        if (isBusy && !isRecording) return;
         const btn = document.getElementById("recordBtn");
         const status = document.getElementById("status");
 
@@ -1038,17 +1097,22 @@
                 processor.connect(audioContext.destination);
 
                 isRecording = true;
+                // Alle anderen Buttons sperren, nur recordBtn bleibt aktiv zum Stoppen
+                setUiBusy(true, true);
                 btn.classList.add("recording");
                 btn.innerHTML = "⏹ Fertig gesprochen (Hier tippen)";
-                status.innerText = "🔴 Ich höre zu... Sagen Sie eine Nummer oder Ihren Terminwunsch.";
+                status.innerText = "🔴 Ich höre zu... Alle anderen Tasten sind während der Aufnahme gesperrt.";
             } catch (err) {
+                setUiBusy(false);
                 alert("Bitte erlauben Sie den Mikrofonzugriff.");
             }
         } else {
             isRecording = false;
+            // Jetzt auch den recordBtn selbst sperren, während der Server/Gemini arbeitet
+            setUiBusy(true, false);
             btn.classList.remove("recording");
-            btn.innerHTML = "🎙 Hier tippen & sprechen";
-            status.innerText = "Sprache wird verarbeitet...";
+            btn.innerHTML = "⏳ Bitte warten – KI verarbeitet...";
+            status.innerText = "⏳ Sprache wird ausgewertet...";
 
             processor.disconnect();
             mediaStream.getTracks().forEach(t => t.stop());
@@ -1058,30 +1122,41 @@
             const formData = new FormData();
             formData.append("file", wavBlob, "aufnahme.wav");
 
-            const res = await fetch(`/transcribe?branche=${aktiveBranche}&absender=${absender}`, {
-                method: 'POST',
-                body: formData
-            });
-            const data = await res.json();
-            const gesagt = (data.text || "").toLowerCase();
-            status.innerText = gesagt ? `Verstanden: „${data.text}“` : "Bereit";
+            try {
+                const res = await fetch(`/transcribe?branche=${aktiveBranche}&absender=${absender}`, {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await res.json();
+                const gesagt = (data.text || "").toLowerCase();
 
-            const cfg = BRANCHEN[aktiveBranche];
-            if (gesagt.includes("wiederholen") || gesagt.includes("nochmal")) { vorlesen(); return; }
-            if (gesagt.includes("1") || gesagt.includes("eins")) { geheZuSchritt(2); return; }
-            if (gesagt.includes("2") || gesagt.includes("zwei")) { geheZuSchritt(3); return; }
-            if (gesagt.includes("3") || gesagt.includes("drei")) { sendeText(cfg.infos[0].frage); return; }
-            if (gesagt.includes("4") || gesagt.includes("vier")) { sendeText(cfg.infos[1].frage); return; }
-            if (gesagt.includes("5") || gesagt.includes("fünf")) { waehleAnliegen(cfg.orders[0].anliegen); return; }
-            if (gesagt.includes("6") || gesagt.includes("sechs")) { waehleAnliegen(cfg.orders[1].anliegen); return; }
-            if (gesagt.includes("7") || gesagt.includes("sieben")) { waehleAnliegen(cfg.orders[2].anliegen); return; }
-            if (gesagt.includes("8") || gesagt.includes("acht")) { waehleAnliegen(cfg.orders[3].anliegen); return; }
-            if (gesagt.includes("9") || gesagt.includes("neun")) { waehleTag(getIsoDate(0), "Heute"); return; }
-            if (gesagt.includes("10") || gesagt.includes("zehn")) { waehleTag(getIsoDate(1), "Morgen"); return; }
-            if (gesagt.includes("11") || gesagt.includes("elf")) { waehleTag(getIsoDate(2), "Übermorgen"); return; }
+                if (data.auftrag_erstellt) await ladeAuftraege();
 
-            spreche(data.answer);
-            if (data.auftrag_erstellt) await ladeAuftraege();
+                // Alles wieder freigeben
+                setUiBusy(false);
+                btn.innerHTML = "🎙 Hier tippen & sprechen";
+                status.innerText = gesagt ? `Verstanden: „${data.text}“` : "Bereit";
+
+                const cfg = BRANCHEN[aktiveBranche];
+                if (gesagt.includes("wiederholen") || gesagt.includes("nochmal")) { vorlesen(); return; }
+                if (gesagt.includes("1") || gesagt.includes("eins")) { geheZuSchritt(2); return; }
+                if (gesagt.includes("2") || gesagt.includes("zwei")) { geheZuSchritt(3); return; }
+                if (gesagt.includes("3") || gesagt.includes("drei")) { sendeText(cfg.infos[0].frage); return; }
+                if (gesagt.includes("4") || gesagt.includes("vier")) { sendeText(cfg.infos[1].frage); return; }
+                if (gesagt.includes("5") || gesagt.includes("fünf")) { waehleAnliegen(cfg.orders[0].anliegen); return; }
+                if (gesagt.includes("6") || gesagt.includes("sechs")) { waehleAnliegen(cfg.orders[1].anliegen); return; }
+                if (gesagt.includes("7") || gesagt.includes("sieben")) { waehleAnliegen(cfg.orders[2].anliegen); return; }
+                if (gesagt.includes("8") || gesagt.includes("acht")) { waehleAnliegen(cfg.orders[3].anliegen); return; }
+                if (gesagt.includes("9") || gesagt.includes("neun")) { waehleTag(getIsoDate(0), "Heute"); return; }
+                if (gesagt.includes("10") || gesagt.includes("zehn")) { waehleTag(getIsoDate(1), "Morgen"); return; }
+                if (gesagt.includes("11") || gesagt.includes("elf")) { waehleTag(getIsoDate(2), "Übermorgen"); return; }
+
+                spreche(data.answer);
+            } catch (err) {
+                setUiBusy(false);
+                btn.innerHTML = "🎙 Hier tippen & sprechen";
+                status.innerText = "Fehler bei der Sprachverarbeitung.";
+            }
         }
     }
 
