@@ -98,7 +98,7 @@ def verarbeite_anfrage(user_text: str, branche: str, absender_input: str) -> dic
     ]
 
     prompt = f"""{cfg["prompt_rolle"]}
-Aktuelles Datum: {wochentag}, {heute_iso} (Morgen ist {morgen_iso}).
+Aktuelles Datum: {wochentag}, {heute_iso} (Morgen ist {morgen_iso}, aktuelles Jahr ist {jetzt.year}).
 Betrieb: {cfg["titel"]}
 Wichtige Infos: {cfg["info_daten"]}
 Mögliche Uhrzeiten: {', '.join(daten['zeitslots'])}
@@ -109,7 +109,7 @@ Aussage des Nutzers: "{user_text}"
 Aufgaben:
 1. Antworte freundlich, kurz und leicht verständlich in 'antwort_text' (OHNE Sternchen *, Rauten # oder Sonderzeichen).
 2. Wenn der Nutzer einen Termin buchen, ein Rezept bestellen oder einen Schaden melden möchte, setze 'ist_auftrag' auf true.
-3. Trage das gewünschte Datum als YYYY-MM-DD in 'erkanntes_datum' ein (falls kein Tag genannt wurde, nutze {morgen_iso}) und die Uhrzeit als HH:MM in 'erkannte_uhrzeit' (falls keine Uhrzeit genannt wurde, schlage eine freie Uhrzeit vor und trage sie ein).
+3. Trage das gewünschte Datum als YYYY-MM-DD in 'erkanntes_datum' ein (falls kein Jahr genannt wird, nutze {jetzt.year}; falls kein Tag genannt wurde, nutze {morgen_iso}) und die Uhrzeit als HH:MM in 'erkannte_uhrzeit' (z.B. "10:00" oder "10:30").
 4. Fasse das Anliegen knapp in 'zusammenfassung' zusammen und übernehme Name/Kennzeichen/Wohnung in 'absender_info'.
 """
 
